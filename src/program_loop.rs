@@ -40,7 +40,7 @@ pub fn program_loop<'a>(
             continue;
         }
 
-        let Event::Key(key) = read()? else { continue };
+        let Event::Key(key) = event else { continue };
 
         match (key.code, global_state.mode.clone()) {
             (KeyCode::Char(c), Mode::Normal) if c.is_numeric() => {

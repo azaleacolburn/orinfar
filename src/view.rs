@@ -8,7 +8,7 @@ use crate::{
 use anyhow::Result;
 use crossterm::{
     cursor::{Hide, MoveDown, MoveTo, MoveToColumn},
-    execute,
+    queue,
     style::{Color, Print, SetBackgroundColor, SetForegroundColor},
 };
 use ropey::RopeSlice;
@@ -106,7 +106,7 @@ impl View {
             .skip(self.top)
             .take(height.into());
 
-        execute!(stdout, Hide, MoveTo(0, 0))?;
+        queue!(stdout, Hide, MoveTo(0, 0))?;
         let mut padding_buffer = String::with_capacity(left_padding);
 
         let clear_str: String = (0..=width).map(|_| ' ').collect();
@@ -114,7 +114,7 @@ impl View {
         // NOTE
         // Taking the length to avoid having to clone all of lines
         // Since its used in the statement below
-        let maybe_len_lines = u16::try_from(lines.len()).ok();
+        let len_lines = u16::try_from(lines.len()).ok().unwrap();
 
         if let Some(_tree) = self.parse_tree.as_ref()
             && let Some((_parser, language)) = self.parser.as_ref()
@@ -145,13 +145,11 @@ impl View {
         }
 
         // This is for clearing trailing lines that we missed
-        if let Some(len_lines) = maybe_len_lines
-            && len_lines < height
-        {
-            execute!(stdout, MoveTo(0, len_lines))?;
+        if len_lines < height {
+            queue!(stdout, MoveTo(0, len_lines))?;
 
             (len_lines..height).for_each(|_| {
-                execute!(stdout, Print(&clear_str), MoveDown(1), MoveToColumn(0))
+                queue!(stdout, Print(&clear_str), MoveDown(1), MoveToColumn(0))
                     .expect("Crossterm clearing trailing lines failed");
             });
         }
@@ -183,7 +181,7 @@ impl View {
 
         lines.for_each(|(line_num, line, hl_blocks, should_update)| {
             if !should_update {
-                execute!(stdout, MoveDown(1)).expect("Crossterm MoveDown command failed");
+                queue!(stdout, MoveDown(1)).expect("Crossterm MoveDown command failed");
                 return;
             }
 
@@ -192,7 +190,7 @@ impl View {
 
             let line_len = Self::calculate_total_line_len(line);
             if line_len == 0 {
-                execute!(stdout, MoveToColumn(0), MoveDown(1))
+                queue!(stdout, MoveToColumn(0), MoveDown(1))
                     .expect("Crossterm padding buffer print failed");
                 return;
             }
@@ -260,7 +258,7 @@ impl View {
     fn print_hl_blocks(&self, hl_blocks: &[HLBlock], line: &str, stdout: &mut StdoutLock) {
         for hl in hl_blocks {
             let text = hl.slice_text(line);
-            execute!(
+            queue!(
                 stdout,
                 SetForegroundColor(hl.fg_color),
                 SetBackgroundColor(hl.bg_color),
@@ -269,7 +267,7 @@ impl View {
             .expect("Crossterm print hl block command failed");
         }
 
-        execute!(stdout, MoveToColumn(0), MoveDown(1)).expect("Crossterm reset command failed");
+        queue!(stdout, MoveToColumn(0), MoveDown(1)).expect("Crossterm reset command failed");
     }
 
     fn print_lines_colorless<'b>(
@@ -283,7 +281,7 @@ impl View {
     ) {
         lines.for_each(|(line_num, (line, should_update))| {
             if !should_update {
-                execute!(stdout, MoveDown(1)).expect("Crossterm MoveDown command failed");
+                queue!(stdout, MoveDown(1)).expect("Crossterm MoveDown command failed");
                 return;
             }
 
@@ -292,14 +290,14 @@ impl View {
 
             let line_len = Self::calculate_total_line_len(line);
             if line_len == 0 {
-                execute!(stdout, MoveToColumn(0), MoveDown(1))
+                queue!(stdout, MoveToColumn(0), MoveDown(1))
                     .expect("Crossterm padding buffer print failed");
                 return;
             }
 
             let line = self.slice_line(line, line_len);
 
-            execute!(
+            queue!(
                 stdout,
                 SetForegroundColor(Color::Grey),
                 Print(&line),
@@ -311,7 +309,7 @@ impl View {
     }
 
     fn clear_line(clear_str: &str, stdout: &mut StdoutLock) {
-        execute!(stdout, Print(&clear_str)).unwrap();
+        queue!(stdout, Print(&clear_str)).unwrap();
     }
 
     fn print_padding(
@@ -329,7 +327,7 @@ impl View {
         padding_buffer.push_str(&line_num);
         padding_buffer.push(' ');
 
-        execute!(
+        queue!(
             stdout,
             SetForegroundColor(Color::Grey),
             MoveToColumn(0),
@@ -398,11 +396,11 @@ impl View {
         }
     }
 
-    pub fn flush(&self, dimensions: &Dimensions, adjusted: bool, resized: bool) -> Result<()> {
+    pub fn render(&self, dimensions: &Dimensions, adjusted: bool, resized: bool) -> Result<()> {
         let mut stdout = stdout().lock();
         let left_padding = self.left_padding(&dimensions);
 
-        if self.buffer.has_changed || resized || adjusted {
+        if self.buffer.has_changed || adjusted || resized {
             self.write_buffer(&mut stdout, dimensions, left_padding)?;
         }
 

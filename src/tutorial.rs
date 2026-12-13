@@ -1,4 +1,5 @@
 use crate::{
+    display::Dimensions,
     utility::{count_lines, count_longest_line},
     view::View,
 };
@@ -19,9 +20,9 @@ const WELCOME_HEIGHT: u16 = count_lines(WELCOME_TEXT);
 const WELCOME_WIDTH: u16 = count_longest_line(WELCOME_TEXT);
 
 impl View {
-    pub fn write_welcome_screen(&mut self) {
-        let vertical_padding = i32::from(self.height) - i32::from(WELCOME_HEIGHT);
-        let max_horizontal_padding = i32::from(self.width) - i32::from(WELCOME_WIDTH);
+    pub fn write_welcome_screen(&mut self, dimensions: &Dimensions) {
+        let vertical_padding = i32::from(dimensions.height) - i32::from(WELCOME_HEIGHT);
+        let max_horizontal_padding = i32::from(dimensions.width) - i32::from(WELCOME_WIDTH);
 
         if vertical_padding <= 0 || max_horizontal_padding <= 0 {
             return;
@@ -32,7 +33,7 @@ impl View {
             contents.push('\n');
         }
         for line in WELCOME_TEXT.lines() {
-            write_line_centered(line, &mut contents, self.width);
+            write_line_centered(line, &mut contents, dimensions.width);
         }
 
         self.buffer.rope = Rope::from(contents);

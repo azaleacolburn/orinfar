@@ -2,7 +2,7 @@ use crate::{buffer::Buffer, global_state::GlobalState, log, mode::Mode, view::Vi
 use anyhow::Result;
 use crossterm::{
     cursor::{MoveTo, MoveToColumn, MoveToRow, SetCursorStyle, Show},
-    execute,
+    execute, queue,
     style::{Color, Print, ResetColor, SetForegroundColor},
     terminal::{
         Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
@@ -55,14 +55,14 @@ impl Display {
         &mut self.views[self.view_cursor]
     }
 
-    pub fn flush(&self, global_state: &GlobalState, adjusted: bool) -> Result<()> {
+    pub fn flush(&mut self, global_state: &GlobalState, adjusted: bool) -> Result<()> {
         let view = self.views.get(self.view_cursor).unwrap_or_else(|| {
             log!("Invalid view cursor");
 
             &self.views[0]
         });
 
-        view.flush(&self.dimensions, adjusted, self.resized)?;
+        view.render(&self.dimensions, adjusted, self.resized)?;
 
         let mut stdout = stdout().lock();
         let register = global_state.register_handler.get_curr_reg();
@@ -74,7 +74,7 @@ impl Display {
             global_state.count,
             register,
         )?;
-        execute!(
+        queue!(
             stdout,
             SetForegroundColor(Color::White),
             MoveTo(0, self.dimensions.height + 1),
@@ -89,9 +89,11 @@ impl Display {
             let view = &self.views[self.view_cursor];
             view.cursor_position(&self.dimensions)
         };
-        execute!(stdout, MoveToColumn(new_col), MoveToRow(new_row), Show)?;
+        queue!(stdout, MoveToColumn(new_col), MoveToRow(new_row), Show)?;
 
+        self.resized = false;
         stdout.flush()?;
+
         Ok(())
     }
 

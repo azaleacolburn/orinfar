@@ -1,5 +1,5 @@
 use crate::{
-    DEBUG, buffer::Buffer, display::Display, global_state::GlobalState, mode::Mode, undo::UndoTree,
+    buffer::Buffer, display::Display, global_state::GlobalState, mode::Mode, undo::UndoTree,
     utility::SplitOnce, view::View,
 };
 use anyhow::Result;
@@ -30,16 +30,18 @@ pub fn match_meta_command(global_state: &mut GlobalState, display: &mut Display)
 
         "load" | "l" => {
             display.load_file()?;
+            let dimensions = display.dimensions.clone();
             let view = display.get_view();
-            view.flush(false)?;
+            view.render(&dimensions, false, false)?;
         }
 
         "open" | "o" => {
             attach_buffer(&arg, display.get_view());
             display.load_file()?;
 
+            let dimensions = display.dimensions.clone();
             let view = display.get_view();
-            view.flush(false)?;
+            view.render(&dimensions, false, false)?;
         }
 
         "sub" | "s" => {

@@ -14,7 +14,7 @@ use crate::{
     view::View,
 };
 use anyhow::Result;
-use crossterm::{cursor::MoveTo, queue};
+use crossterm::{cursor::MoveTo, queue, style::Print};
 use std::io::StdoutLock;
 
 impl Display {
@@ -39,7 +39,7 @@ impl Display {
         let top_height_padding = height_padding / 2;
         let left_width_padding = width_padding / 2;
 
-        queue!(stdout, MoveTo(top_height_padding, left_width_padding))?;
+        let mut x = top_height_padding;
 
         let lines = floating
             .buffer
@@ -50,7 +50,11 @@ impl Display {
             .skip(floating.top)
             .take(height.into());
 
-        lines.for_each(|(line_num, line)| {});
+        lines.for_each(|(line_num, (line, f))| {
+            queue!(stdout, MoveTo(x, left_width_padding), Print(line)).unwrap();
+
+            x += 1;
+        });
 
         Ok(())
     }

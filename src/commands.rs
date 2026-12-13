@@ -7,7 +7,7 @@ use crate::{
 use crossterm::{
     cursor::SetCursorStyle,
     event::{Event, KeyCode, read},
-    execute,
+    execute, queue,
 };
 use std::io::stdout;
 
@@ -179,7 +179,7 @@ pub fn replace(
     if buffer.cursor == buffer.rope.len_chars() {
         return;
     }
-    execute!(stdout(), SetCursorStyle::SteadyUnderScore)
+    queue!(stdout(), SetCursorStyle::SteadyUnderScore)
         .expect("Crossterm steady underscore command failed");
     if let Event::Key(event) = read().expect("Failed to read replacement character")
         && let KeyCode::Char(c) = event.code
@@ -190,7 +190,7 @@ pub fn replace(
         let action = Action::replace(vec![buffer.cursor + 1], &original_char, &c);
         undo_tree.new_action_merge(action);
     }
-    execute!(stdout(), SetCursorStyle::SteadyBlock).expect("Crossterm steady block command failed");
+    queue!(stdout(), SetCursorStyle::SteadyBlock).expect("Crossterm steady block command failed");
     buffer.has_changed = true;
 }
 

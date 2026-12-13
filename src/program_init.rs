@@ -113,7 +113,8 @@ pub fn start_program() -> Result<()> {
     let global_state = GlobalState::new();
 
     if !data.has_opened && path.is_none() {
-        display.get_view().write_welcome_screen();
+        let dimensions = display.dimensions.clone();
+        display.get_view().write_welcome_screen(&dimensions);
         write_data(&"has_opened", &"true");
     }
 
