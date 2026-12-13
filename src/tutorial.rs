@@ -1,6 +1,6 @@
 use crate::{
     utility::{count_lines, count_longest_line},
-    view_box::ViewBox,
+    view::View,
 };
 use ropey::Rope;
 
@@ -18,7 +18,7 @@ If you have any bugs to report, features to suggest, documentation updates, or j
 const WELCOME_HEIGHT: u16 = count_lines(WELCOME_TEXT);
 const WELCOME_WIDTH: u16 = count_longest_line(WELCOME_TEXT);
 
-impl ViewBox {
+impl View {
     pub fn write_welcome_screen(&mut self) {
         let vertical_padding = i32::from(self.height) - i32::from(WELCOME_HEIGHT);
         let max_horizontal_padding = i32::from(self.width) - i32::from(WELCOME_WIDTH);

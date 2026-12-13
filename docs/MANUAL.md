@@ -110,15 +110,15 @@ The following descriptions of motions only describe the aforementioned independe
 
 # Non-actions
 ## Visual Commands
-These have no relation to normal mode. They operate in exactly the same way as normal Commands, however they do not affect the buffer, instead only affectly the current view box.
+These have no relation to normal mode. They operate in exactly the same way as normal Commands, however they do not affect the buffer, instead only affectly the current view.
 All visual commands begin with the character `'z'`.
-- `zz`: The centering visual command. Centers the view box around the cursor position vertically. Analogous to the `zz` command in Vi.
-- `zh`: Splits the current view box horizontally, with the new (empty) view box being to the left side.
-- `zv`: Splits the current view box vertically, with the new (empty) view box being to the bottom side.
-- `zl`: Moves focus to the next view box directly to the left of the current one. Does nothing if one doesn't exist.
-- `zr`: Moves focus to the next view box directly to the right of the current one. Does nothing if one doesn't exist.
-- `zu`: Moves focus to the next view box directly above the current one. Does nothing if one doesn't exist.
-- `zd`: Moves focus to the next view box directly below the current one. Does nothing if one doesn't exist.
+- `zz`: The centering visual command. Centers the view around the cursor position vertically. Analogous to the `zz` command in Vi.
+- `zh`: Splits the current view horizontally, with the new (empty) view being to the left side.
+- `zv`: Splits the current view vertically, with the new (empty) view being to the bottom side.
+- `zl`: Moves focus to the next view directly to the left of the current one. Does nothing if one doesn't exist.
+- `zr`: Moves focus to the next view directly to the right of the current one. Does nothing if one doesn't exist.
+- `zu`: Moves focus to the next view directly above the current one. Does nothing if one doesn't exist.
+- `zd`: Moves focus to the next view directly below the current one. Does nothing if one doesn't exist.
 
 ## Normal Mode
 - `:`: Enters Meta mode. 
@@ -147,10 +147,11 @@ All visual commands begin with the character `'z'`.
 - `[up]`: Moves the cursor up one rw, keeping the column the same, unless the new current line is shorter, in which case it moves to the last column.
 - `[down]`: Moves the cursor down one row, keeping the column the same, unless the new current line is shorter, in which case it moves to the last column.
 
-# View Boxes
-A view box displays a left-pinned gutter containing line numbers. New view box can be created and moved between using some of the Visual commands.
-Each view box can be attached to a separate buffer.
-The status bar is shared between all view boxes.
+# Views
+A view displays a mutable text buffer along with a left-pinned gutter containing line numbers for that buffer.
+Two views cannot be displayed at the same time, instead, they exist in a list which the user can use to toggle between them.
+Each view can be attached to a separate file.
+The status bar is shared between all viewes.
 
 # Definitions
 - "current character": The character which the cursor is on. When in normal mode, it is character which the solid cursor block appears over.

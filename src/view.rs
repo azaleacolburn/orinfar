@@ -1,364 +1,437 @@
 use crate::{
-    buffer::Buffer, global_state::GlobalState, mode::Mode, status_bar::StatusBar, view_box::ViewBox,
+    buffer::Buffer,
+    display::Dimensions,
+    file_io::try_get_git_hash,
+    highlight::{HLBlock, HLEnd},
+    language::OrinLanguage,
 };
 use anyhow::Result;
 use crossterm::{
-    cursor::{MoveTo, MoveToColumn, MoveToRow, SetCursorStyle, Show},
+    cursor::{Hide, MoveDown, MoveTo, MoveToColumn},
     execute,
-    style::{Color, Print, ResetColor, SetForegroundColor},
-    terminal::{
-        Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
-        enable_raw_mode,
-    },
+    style::{Color, Print, SetBackgroundColor, SetForegroundColor},
 };
+use ropey::RopeSlice;
 use std::{
-    io::{Write, stdout},
+    io::{StdoutLock, stdout},
     path::PathBuf,
 };
+use tree_sitter::{Parser, Tree};
 
 pub struct View {
-    pub boxes: Vec<ViewBox>,
-    // Represents which index of the view box the cursor is in
-    pub cursor: usize,
-    width: u16,
-    height: u16,
+    // Components inherant to the view box
+    pub buffer: Buffer,
+    path: Option<PathBuf>,
+    pub git_hash: Option<String>,
+
+    pub parser: Option<(Parser, OrinLanguage)>,
+    pub parse_tree: Option<Tree>,
+
+    // The topmost row of the buffer being displayed (zero-indexed)
+    pub top: usize,
+    // The height in rows of the entire view box (minus the status bar)
+    // pub height: u16,
+    // The leftmost row of the buffer being displayed (zero-indexed)
+    pub left: usize,
+    // The width in rows of the entire view box
+    // pub width: u16,
 }
 
 impl View {
-    pub fn new(cols: u16, rows: u16) -> Self {
+    /// # Arguments
+    /// - cols: the number of cols this view box has
+    /// - rows: the number of rows this view box has
+    /// - x: the x position of the upper right hand corner of this view box
+    /// - y: the y position of the upper right hand corner of this view box
+    pub fn new() -> Self {
         Self {
-            boxes: vec![ViewBox::new(cols, rows - 1, 0, 0)],
-            cursor: 0,
-            width: cols, // Don't subtract one because each viewbox handles line nums separately
-            height: rows - 1,
+            buffer: Buffer::new(),
+            path: None,
+            git_hash: None,
+            parser: None,
+            parse_tree: None,
+
+            top: 0,
+            left: 0,
         }
     }
 
-    pub fn get_buffer_mut(&mut self) -> &mut Buffer {
-        &mut self.boxes[self.cursor].buffer
+    pub fn adjust(&mut self, dimensions: Dimensions) -> bool {
+        let Dimensions { width, height } = dimensions;
+
+        let col = self.buffer.get_col();
+        let row = self.buffer.get_row();
+        let mut adjusted = false;
+
+        if self.top > row {
+            self.top = row;
+            adjusted = true;
+        } else if self.top + height as usize <= row {
+            self.top = row - height as usize + 1;
+            adjusted = true;
+        }
+
+        // This doesn't take into account the gutter
+        let left_padding = self.left_padding(&dimensions);
+
+        if self.left > col {
+            self.left = col;
+            adjusted = true;
+        } else if self.left + (width as usize) < col + left_padding {
+            self.left = col + left_padding - width as usize;
+            adjusted = true;
+        }
+
+        if adjusted {
+            self.buffer.update_list_set(.., true);
+        }
+
+        adjusted
     }
 
-    pub fn get_buffer(&self) -> &Buffer {
-        &self.boxes[self.cursor].buffer
-    }
-
-    pub fn get_view_box(&mut self) -> &mut ViewBox {
-        &mut self.boxes[self.cursor]
-    }
-
-    pub fn normal_unattached_status(chained: &[char], count: u32, register: char) -> String {
-        let info_str = "-- Unattached Buffer -- ".to_string();
-
-        let count_str = if count == 1 {
-            String::new()
-        } else {
-            count.to_string()
-        };
-        let reg_str = if register == '\"' {
-            String::new()
-        } else {
-            format!("\"{register}")
-        };
-        let chained_str = chained.iter().collect::<String>();
-
-        format!("{info_str}{count_str}{reg_str}{chained_str}")
-    }
-
-    pub fn normal_attached_status(
+    fn write_buffer(
         &self,
-        path: &PathBuf,
-        chained: &[char],
-        count: u32,
-        register: char,
-    ) -> Result<String> {
-        let info_str = "Editing File: ".to_string();
-        let file_size = std::fs::read(path)?.len().to_string();
-        let path = path.to_string_lossy();
+        stdout: &mut StdoutLock,
+        dimensions: &Dimensions,
+        left_padding: usize,
+    ) -> Result<()> {
+        let Dimensions { width, height } = *dimensions;
 
-        let count_str = if count == 1 {
-            String::new()
+        let lines = self
+            .buffer
+            .rope
+            .lines()
+            .zip(self.buffer.lines_for_updating.iter())
+            .enumerate()
+            .skip(self.top)
+            .take(height.into());
+
+        execute!(stdout, Hide, MoveTo(0, 0))?;
+        let mut padding_buffer = String::with_capacity(left_padding);
+
+        let clear_str: String = (0..=width).map(|_| ' ').collect();
+
+        // NOTE
+        // Taking the length to avoid having to clone all of lines
+        // Since its used in the statement below
+        let maybe_len_lines = u16::try_from(lines.len()).ok();
+
+        if let Some(_tree) = self.parse_tree.as_ref()
+            && let Some((_parser, language)) = self.parser.as_ref()
+            && let Some(path) = self.path.as_ref()
+            && let Some(ex) = path.extension()
+            && let Some(ex) = ex.to_str()
+            && language.extensions.contains(&ex.to_string())
+        {
+            self.print_line_hl(
+                lines,
+                // NOTE
+                // Expensive
+                self.highlight(),
+                stdout,
+                &dimensions,
+                &mut padding_buffer,
+                left_padding,
+                &clear_str,
+            );
         } else {
-            count.to_string()
-        };
-
-        let reg_str = if register == '\"' {
-            String::new()
-        } else {
-            format!("\"{register}")
-        };
-        let chained_str = chained.iter().collect::<String>();
-
-        let git_hash = self.get_git_hash().unwrap_or("");
-
-        let status_bar_width: usize = info_str.len()
-            + path.len()
-            + 2
-            + 3
-            + 1
-            + file_size.len()
-            + reg_str.len()
-            + count_str.len()
-            + chained_str.len()
-            + git_hash.len();
-
-        if status_bar_width > self.width as usize {
-            // TODO Maybe add more breakpoints???
-            let abridged_size = info_str.len() + path.len() + 2 + 3 + 1 + file_size.len();
-            if abridged_size > self.width as usize {
-                return Ok(String::new());
-            }
-
-            return Ok(format!("{info_str}\"{path}\" {file_size}b"));
+            self.print_lines_colorless(
+                lines,
+                stdout,
+                &mut padding_buffer,
+                left_padding,
+                &clear_str,
+            );
         }
 
-        let middle_buffer = (0..(self.width as usize)
-                    - info_str.len()
-                    - path.len()
-                    - 2 // For the 2 quotations
-                    - 3 // For the 3 spaces
-                    - 1 // For 'b'
-                    - file_size.len()
-                    - reg_str.len()
-                    - count_str.len()
-                    - chained_str.len()
-                    - git_hash.len())
-            .map(|_| ' ')
-            .collect::<String>();
+        // This is for clearing trailing lines that we missed
+        if let Some(len_lines) = maybe_len_lines
+            && len_lines < height
+        {
+            execute!(stdout, MoveTo(0, len_lines))?;
 
-        Ok(format!(
-            "{info_str}\"{path}\" {file_size}b {reg_str}{count_str} {chained_str}{middle_buffer}{git_hash}",
-        ))
-    }
-
-    pub fn status_message(
-        &self,
-        status_bar: &StatusBar,
-        mode: &Mode,
-        chained: &[char],
-        count: u32,
-        register: char,
-    ) -> Result<String> {
-        let status_message = match (mode, self.get_path()) {
-            (Mode::Meta | Mode::Search, _) => status_bar.buffer(),
-            (Mode::Normal, Some(path)) => {
-                self.normal_attached_status(path, chained, count, register)?
-            }
-            (Mode::Normal, None) => Self::normal_unattached_status(chained, count, register),
-            (Mode::Insert, _) => "-- INSERT --".into(),
-            (Mode::Visual, _) => "-- VISUAL --".into(),
-        };
-
-        Ok(status_message)
-    }
-
-    pub fn flush(&self, global_state: &GlobalState, adjusted: bool) -> Result<()> {
-        let register = global_state.register_handler.get_curr_reg();
-
-        let mut errors = self.boxes.iter().enumerate().filter_map(|(i, view_box)| {
-            let adjusted = adjusted && i == self.cursor;
-            view_box.flush(adjusted).err()
-        });
-        if let Some(err) = errors.next() {
-            return Err(err);
+            (len_lines..height).for_each(|_| {
+                execute!(stdout, Print(&clear_str), MoveDown(1), MoveToColumn(0))
+                    .expect("Crossterm clearing trailing lines failed");
+            });
         }
 
-        let mut stdout = stdout().lock();
-
-        let status_message = self.status_message(
-            &global_state.status_bar,
-            &global_state.mode,
-            &global_state.chained,
-            global_state.count,
-            register,
-        )?;
-        execute!(
-            stdout,
-            SetForegroundColor(Color::White),
-            MoveTo(0, self.height + 1),
-            Clear(ClearType::CurrentLine),
-            Print(status_message)
-        )?;
-
-        // TODO Figure out what was going on here
-        let (new_col, new_row) = if matches!(global_state.mode, Mode::Meta | Mode::Search) {
-            (global_state.status_bar.idx(), self.height + 1)
-        } else {
-            let view_box = &self.boxes[self.cursor];
-            view_box.cursor_position()
-        };
-        execute!(stdout, MoveToColumn(new_col), MoveToRow(new_row), Show)?;
-
-        stdout.flush()?;
         Ok(())
     }
-}
 
-/// `ViewBox` Manipulation Methods
-impl View {
-    pub fn position_of_box<P>(&self, predicate: P) -> Option<usize>
-    where
-        P: FnMut(&ViewBox) -> bool,
-    {
-        self.boxes.iter().position(predicate)
+    /// At this point, the highlight groups should have been cropped to fit within the line
+    fn print_line_hl<'b>(
+        &self,
+        lines: impl Iterator<Item = (usize, (RopeSlice<'b>, &'b bool))>,
+        hl_lines: Vec<Vec<HLBlock>>,
+        stdout: &mut StdoutLock,
+
+        dimensions: &Dimensions,
+        padding_buffer: &mut String,
+        left_padding: usize,
+        clear_str: &str,
+    ) {
+        let hl_lines = hl_lines
+            .into_iter()
+            .skip(self.top)
+            .take(dimensions.height.into());
+        let lines = lines
+            .zip(hl_lines)
+            .map(|((line_num, (line, should_update)), hl_blocks)| {
+                (line_num, line, hl_blocks, should_update)
+            });
+
+        lines.for_each(|(line_num, line, hl_blocks, should_update)| {
+            if !should_update {
+                execute!(stdout, MoveDown(1)).expect("Crossterm MoveDown command failed");
+                return;
+            }
+
+            Self::clear_line(clear_str, stdout);
+            self.print_padding(padding_buffer, left_padding, line_num, stdout);
+
+            let line_len = Self::calculate_total_line_len(line);
+            if line_len == 0 {
+                execute!(stdout, MoveToColumn(0), MoveDown(1))
+                    .expect("Crossterm padding buffer print failed");
+                return;
+            }
+
+            // NOTE
+            // We don't need to slice the string, we can just choose the hl blocks we  want to print
+            let line = line.to_string();
+
+            let last_col = self.last_col(dimensions.width, left_padding, line_len);
+            let hl_blocks = self.crop_hl_blocks(&hl_blocks, last_col, line_len);
+
+            if hl_blocks.is_empty() {
+                return;
+            }
+
+            self.print_hl_blocks(&hl_blocks, &line, stdout);
+        });
+    }
+
+    // Returns a new list of hl blocks that only print the line from `[self.left, last_col)`
+    //
+    // - Eliminates hl blocks that don't overlap with the line at all
+    // - Crops hl blocks (on both ends) that go past the ends of the line
+    // - Leaves hl blocks that are fully within the line in tact
+    fn crop_hl_blocks(
+        &self,
+        hl_blocks: &[HLBlock],
+        last_col: usize,
+        line_len: usize,
+    ) -> Vec<HLBlock> {
+        let mut hl_blocks: Vec<HLBlock> = hl_blocks
+            .iter()
+            .filter(|hl| {
+                hl.start <= last_col
+                    && match hl.end {
+                        HLEnd::Bounded(end) => end >= self.left,
+                        HLEnd::EndOfLine => line_len >= self.left,
+                    }
+            })
+            .map(std::clone::Clone::clone)
+            .collect();
+
+        // If the only blocks are out of scope, we don't need to render them :D
+        if hl_blocks.is_empty() {
+            return vec![];
+        }
+
+        // Crop first block
+        hl_blocks[0].start = usize::max(self.left, hl_blocks[0].start);
+
+        // Crop last block
+        if let Some(block) = hl_blocks.last_mut() {
+            match block.end {
+                HLEnd::Bounded(end) => block.end = HLEnd::Bounded(usize::min(last_col, end)),
+                HLEnd::EndOfLine => block.end = HLEnd::Bounded(last_col),
+            }
+        }
+
+        hl_blocks
+    }
+
+    /// Prints a line highlighted based on `hl_blocks`.
+    /// The line has already been sliced to the correct size
+    /// The hl blocks have already been cropped
+    fn print_hl_blocks(&self, hl_blocks: &[HLBlock], line: &str, stdout: &mut StdoutLock) {
+        for hl in hl_blocks {
+            let text = hl.slice_text(line);
+            execute!(
+                stdout,
+                SetForegroundColor(hl.fg_color),
+                SetBackgroundColor(hl.bg_color),
+                Print(text)
+            )
+            .expect("Crossterm print hl block command failed");
+        }
+
+        execute!(stdout, MoveToColumn(0), MoveDown(1)).expect("Crossterm reset command failed");
+    }
+
+    fn print_lines_colorless<'b>(
+        &self,
+        lines: impl Iterator<Item = (usize, (RopeSlice<'b>, &'b bool))>,
+        stdout: &mut StdoutLock,
+
+        padding_buffer: &mut String,
+        left_padding: usize,
+        clear_str: &str,
+    ) {
+        lines.for_each(|(line_num, (line, should_update))| {
+            if !should_update {
+                execute!(stdout, MoveDown(1)).expect("Crossterm MoveDown command failed");
+                return;
+            }
+
+            Self::clear_line(clear_str, stdout);
+            self.print_padding(padding_buffer, left_padding, line_num, stdout);
+
+            let line_len = Self::calculate_total_line_len(line);
+            if line_len == 0 {
+                execute!(stdout, MoveToColumn(0), MoveDown(1))
+                    .expect("Crossterm padding buffer print failed");
+                return;
+            }
+
+            let line = self.slice_line(line, line_len);
+
+            execute!(
+                stdout,
+                SetForegroundColor(Color::Grey),
+                Print(&line),
+                MoveToColumn(0),
+                MoveDown(1)
+            )
+            .expect("Crossterm print line command failed");
+        });
+    }
+
+    fn clear_line(clear_str: &str, stdout: &mut StdoutLock) {
+        execute!(stdout, Print(&clear_str)).unwrap();
+    }
+
+    fn print_padding(
+        &self,
+        padding_buffer: &mut String,
+        left_padding: usize,
+        line_num: usize,
+        stdout: &mut StdoutLock,
+    ) {
+        let line_num = line_num.to_string();
+        // `-1` for the last space character that gets pushed
+        for _ in 0..left_padding - line_num.len() - 1 {
+            padding_buffer.push(' ');
+        }
+        padding_buffer.push_str(&line_num);
+        padding_buffer.push(' ');
+
+        execute!(
+            stdout,
+            SetForegroundColor(Color::Grey),
+            MoveToColumn(0),
+            Print(padding_buffer.clone()),
+        )
+        .expect("Crossterm padding buffer print failed");
+        padding_buffer.clear();
+    }
+
+    fn calculate_total_line_len(line: RopeSlice) -> usize {
+        let mut total_line_len = line.len_chars();
+        if total_line_len > 0
+            && let Some(c) = line.get_char(total_line_len - 1)
+            && c == '\n'
+        {
+            total_line_len -= 1;
+        }
+
+        total_line_len
     }
 
     /// # Returns
-    /// The position (in `self.boxes`) of one `view_box` down, if it exists
-    pub fn position_view_box_down(&mut self) -> Option<usize> {
-        let view_box = self.get_view_box();
+    /// The current cursor position on in the view
+    pub fn cursor_position(&self, dimensions: &Dimensions) -> (u16, u16) {
+        let left_padding = self.left_padding(dimensions);
 
-        let (x, y) = view_box.get_lower_left();
-        let predicate = |view_box: &ViewBox| -> bool { view_box.x == x && view_box.y == y };
+        let buffer_col = self.buffer.get_col();
+        let buffer_row = self.buffer.get_row();
 
-        self.position_of_box(predicate)
+        // NOTE
+        // We can't be on a row number smaller than the top row being rendered
+        // unless this function is called after the cursor has moved
+        // but before `ViewBox::adjust` has been called
+        //
+        // Of course, the difference between the buffer row and the top row
+        // can't be greater than the size of the screen, which for all screens
+        // I know about, should be fewer rows tall than `u16::MAX`
+        let absolute_row = u16::try_from(buffer_row - self.top).unwrap_or(0);
+        let absolute_col = u16::min(
+            u16::try_from(buffer_col - self.left + left_padding).unwrap_or(0),
+            dimensions.width,
+        );
+        (absolute_col, absolute_row)
     }
 
-    pub fn position_view_box_up(&mut self) -> Option<usize> {
-        let view_box = self.get_view_box();
+    /// Returns the last column in the line that's being rendered to the screen
+    fn last_col(&self, width: u16, left_padding: usize, line_len: usize) -> usize {
+        // Number of characters that we're able to display in the current line
+        let display_line_len = width as usize - left_padding;
 
-        let (x, y) = (view_box.x, view_box.y);
-        let predicate =
-            |view_box: &ViewBox| -> bool { view_box.x == x && view_box.y + view_box.height == y };
-
-        self.position_of_box(predicate)
+        usize::min(self.left + display_line_len, line_len)
     }
 
-    pub fn position_view_box_left(&mut self) -> Option<usize> {
-        let view_box = self.get_view_box();
-
-        let (x, y) = (view_box.x, view_box.y);
-        let predicate =
-            |view_box: &ViewBox| -> bool { view_box.y == y && view_box.x + view_box.width == x };
-
-        self.position_of_box(predicate)
+    fn slice_line(&self, line: RopeSlice, last_col: usize) -> String {
+        // NOTE
+        // What was happening here was when we cropped the line
+        // we also cropped the newline character at the
+        // end, meaning that we never moved down to the next row!
+        if self.left >= last_col {
+            String::new()
+        } else {
+            line.slice(self.left..last_col)
+                .to_string()
+                .trim_matches('\n')
+                .to_string()
+        }
     }
 
-    pub fn position_view_box_right(&mut self) -> Option<usize> {
-        let view_box = self.get_view_box();
+    pub fn flush(&self, dimensions: &Dimensions, adjusted: bool, resized: bool) -> Result<()> {
+        let mut stdout = stdout().lock();
+        let left_padding = self.left_padding(&dimensions);
 
-        let (x, y) = view_box.get_upper_right();
-        let predicate = |view_box: &ViewBox| -> bool { view_box.y == y && view_box.x == x };
+        if self.buffer.has_changed || resized || adjusted {
+            self.write_buffer(&mut stdout, dimensions, left_padding)?;
+        }
 
-        self.position_of_box(predicate)
+        Ok(())
     }
 
-    pub fn delete_curr_view_box(&mut self) {
-        let mut down = self.position_view_box_down();
-        let mut up = self.position_view_box_up();
+    pub fn left_padding(&self, dimensions: &Dimensions) -> usize {
+        (self.top + dimensions.height as usize).to_string().len() + 1
+    }
 
-        let view_box = self.boxes.remove(self.cursor);
-        if let Some(ref mut down) = down
-            && *down > self.cursor
+    pub fn set_path(&mut self, path: Option<PathBuf>) {
+        if let Some(path) = &path
+            && let Some(ext) = path.extension()
+            && let Some(ext) = ext.to_str()
+            && let Some(language) = OrinLanguage::from_ext(ext)
         {
-            *down -= 1;
-        }
-        if let Some(ref mut up) = up
-            && *up > self.cursor
-        {
-            *up -= 1;
-        }
+            let mut parser = Parser::new();
 
-        self.cursor = usize::max(self.cursor, 1) - 1;
-
-        match (down, up) {
-            (_, Some(up_i)) => {
-                let up_box = &mut self.boxes[up_i];
-                up_box.height += view_box.height;
-                self.cursor = up_i;
-            }
-            (Some(down_i), None) => {
-                let down_box = &mut self.boxes[down_i];
-                down_box.y = view_box.y;
-                down_box.height += view_box.height;
-                self.cursor = down_i;
-            }
-            (None, None) => {}
+            parser
+                .set_language(&language.lang)
+                .expect("Failed to load C parser");
+            self.parser = Some((parser, language));
         }
 
-        let view_box = self.get_view_box();
-        view_box.buffer.has_changed = true;
+        self.git_hash = try_get_git_hash(path.as_ref());
+        self.path = path;
     }
 
-    pub fn split_view_box_vertical(&mut self, idx: usize) {
-        let view_box = &mut self.boxes[idx];
-
-        let half_height = view_box.height / 2;
-        let half_y = half_height + view_box.y;
-
-        if half_height == 1 {
-            return;
-        }
-
-        let mut new_view_box = ViewBox::new(view_box.width, half_height, view_box.x, half_y);
-
-        let original_height = view_box.height;
-
-        view_box.height = half_height;
-        if !original_height.is_multiple_of(2) {
-            new_view_box.height += 1;
-        }
-
-        self.boxes.push(new_view_box);
+    pub const fn path(&self) -> Option<&PathBuf> {
+        self.path.as_ref()
     }
-
-    pub fn split_view_box_horizontal(&mut self, idx: usize) {
-        let view_box = &mut self.boxes[idx];
-
-        let half_width = view_box.width / 2;
-        let half_x = half_width + view_box.x;
-
-        let left_padding = view_box.left_padding();
-        if (half_width as usize) < left_padding {
-            return;
-        }
-
-        let mut new_view_box = ViewBox::new(half_width, view_box.height, half_x, view_box.y);
-
-        let original_width = view_box.width;
-
-        view_box.width = half_width;
-        if !original_width.is_multiple_of(2) {
-            new_view_box.width += 1;
-        }
-
-        self.boxes.push(new_view_box);
-    }
-}
-
-pub fn cleanup() -> Result<()> {
-    disable_raw_mode()?;
-    execute!(
-        stdout(),
-        ResetColor,
-        Clear(ClearType::All),
-        SetCursorStyle::SteadyBlock,
-        LeaveAlternateScreen
-    )?;
-
-    Ok(())
-}
-
-pub fn terminal_setup(rows: u16, cols: u16) -> Result<()> {
-    let mut stdout = stdout().lock();
-
-    execute!(
-        stdout,
-        EnterAlternateScreen,
-        Clear(ClearType::All),
-        MoveToRow(0),
-        SetForegroundColor(Color::Blue),
-    )?;
-
-    // Fill entire screen with spaces with the background color
-    for row in 0..rows {
-        execute!(stdout, MoveTo(0, row), Print(" ".repeat(cols as usize)))?;
-    }
-    execute!(stdout, MoveTo(0, 0))?;
-    for row in 0..rows {
-        execute!(stdout, MoveTo(0, row), Print(" ".repeat(cols as usize)))?;
-    }
-    execute!(stdout, MoveTo(0, 0))?;
-    enable_raw_mode()?;
-
-    Ok(())
 }

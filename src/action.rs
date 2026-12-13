@@ -1,11 +1,11 @@
 use crate::{
     commands::Command,
+    display::Display,
     global_state::GlobalState,
     motion::Motion,
     operator::Operator,
     text_object::{TextObject, TextObjectType},
     utility::last_char,
-    view::View,
     view_command::ViewCommand,
 };
 
@@ -16,7 +16,7 @@ pub fn match_action<'a>(
     last_chained: &mut Vec<char>,
     last_count: &mut u32,
 
-    view: &mut View,
+    display: &mut Display,
 
     commands: &[Command],
     operators: &'a [Operator],
@@ -28,7 +28,7 @@ pub fn match_action<'a>(
         Some(c) => c,
         None => return,
     };
-    let buffer = view.get_buffer_mut();
+    let buffer = display.get_buffer_mut();
 
     let cmd: String = global_state.chained.iter().collect();
 
@@ -93,7 +93,7 @@ pub fn match_action<'a>(
         reset(global_state, last_chained, last_count);
     } else if let Some(view_command) = view_commands.iter().find(|command| command.name == cmd) {
         (0..global_state.count).for_each(|_| {
-            view_command.execute(view);
+            view_command.execute(display);
         });
 
         reset(global_state, last_chained, last_count);

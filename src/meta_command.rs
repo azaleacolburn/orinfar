@@ -1,7 +1,6 @@
 use crate::{
-    DEBUG, buffer::Buffer, global_state::GlobalState, mode::Mode, undo::UndoTree,
-    utility::SplitOnce, view::View, view_box::ViewBox,
-    view_command::split_curr_view_box_horizontal,
+    DEBUG, buffer::Buffer, display::Display, global_state::GlobalState, mode::Mode, undo::UndoTree,
+    utility::SplitOnce, view::View,
 };
 use anyhow::Result;
 use ropey::Rope;
@@ -13,78 +12,83 @@ use std::path::PathBuf;
 
 /// # Returns
 /// A boolean indicating whether to break from the main program loop
-pub fn match_meta_command(global_state: &mut GlobalState, view: &mut View) -> Result<bool> {
+pub fn match_meta_command(global_state: &mut GlobalState, display: &mut Display) -> Result<bool> {
     let (command, arg): (&[char], &[char]) = global_state.status_bar[1..]
         .split_once_a(|c| *c == ' ' || *c == '/')
         .unwrap_or_else(|| (&global_state.status_bar[1..], &[]));
     let (command, arg): (String, String) = (command.iter().collect(), arg.iter().collect());
 
     match command.as_str() {
-        "write" | "w" => view.write()?,
+        "write" | "w" => display.write()?,
         "quit" | "q" => return Ok(true),
         "wq" => {
-            view.write()?;
+            display.write()?;
             return Ok(true);
         }
 
-        "unattach" | "u" => view.set_path(None),
+        "unattach" | "u" => display.set_path(None),
 
         "load" | "l" => {
-            view.load_file()?;
-            let view_box = view.get_view_box();
-            view_box.flush(false)?;
+            display.load_file()?;
+            let view = display.get_view();
+            view.flush(false)?;
         }
 
         "open" | "o" => {
-            attach_buffer(&arg, view.get_view_box());
-            view.load_file()?;
+            attach_buffer(&arg, display.get_view());
+            display.load_file()?;
 
-            let view_box = view.get_view_box();
-            view_box.flush(false)?;
+            let view = display.get_view();
+            view.flush(false)?;
         }
 
         "sub" | "s" => {
-            let buffer = view.get_buffer_mut();
+            let buffer = display.get_buffer_mut();
             substitute_cmd(buffer, &arg, &mut global_state.undo_tree);
         }
 
         "dir" | "d" => {
-            if view.get_buffer().rope.len_chars() == 0 {
-                print_directories(view, &mut global_state.undo_tree)?;
+            if display.get_buffer().rope.len_chars() == 0 {
+                print_directories(display, &mut global_state.undo_tree)?;
                 return Ok(false);
             }
 
-            split_curr_view_box_horizontal(view);
+            // TODO New View Box
 
-            let anchor = view.cursor;
-            view.cursor = view.boxes.len() - 1;
+            let anchor = display.view_cursor;
+            display.view_cursor = display.views.len() - 1;
 
-            print_directories(view, &mut global_state.undo_tree)?;
-            view.cursor = anchor;
+            print_directories(display, &mut global_state.undo_tree)?;
+            display.view_cursor = anchor;
         }
 
         "reg" => {
             let registers = &mut global_state.register_handler.to_string();
 
-            if view.get_buffer().rope.len_chars() == 0 {
-                view.get_buffer_mut()
+            if display.get_buffer().rope.len_chars() == 0 {
+                display
+                    .get_buffer_mut()
                     .replace_contents(registers, &mut global_state.undo_tree);
             }
 
-            split_curr_view_box_horizontal(view);
+            // New View Box
 
-            let anchor = view.cursor;
-            view.cursor = view.boxes.len() - 1;
+            let anchor = display.view_cursor;
+            display.view_cursor = display.views.len() - 1;
 
-            view.get_buffer_mut()
+            display
+                .get_buffer_mut()
                 .replace_contents(registers, &mut global_state.undo_tree);
 
-            view.cursor = anchor;
+            display.view_cursor = anchor;
         }
+
+        "bn" | "bnext" | "bufn" | "bufnext" => {}
+        "bp" | "bprev" | "bufp" | "bufprev" => {}
 
         n => {
             if let Ok(num) = n.parse::<usize>() {
-                let buffer = view.get_buffer_mut();
+                let buffer = display.get_buffer_mut();
                 buffer.set_row(num + 1);
             } else {
                 log!("Unknown Meta-Command: {}", n);
@@ -130,7 +134,7 @@ pub fn substitute_cmd(buffer: &mut Buffer, arg: &str, undo_tree: &mut UndoTree) 
     buffer.has_changed = true;
 }
 
-pub fn print_directories(view: &mut View, undo_tree: &mut UndoTree) -> Result<()> {
+pub fn print_directories(view: &mut Display, undo_tree: &mut UndoTree) -> Result<()> {
     let path = PathBuf::from("./");
 
     let dir = std::fs::read_dir(path)?;
@@ -150,17 +154,17 @@ pub fn print_directories(view: &mut View, undo_tree: &mut UndoTree) -> Result<()
     Ok(())
 }
 
-pub fn attach_buffer(arg: &str, view_box: &mut ViewBox) {
+pub fn attach_buffer(arg: &str, view: &mut View) {
     let path_buf = PathBuf::from(arg.trim());
 
     // If we already have a file, we don't want to write the contents
     // to a new empty file
-    if let Some(_path) = &view_box.path() {
-        view_box.buffer.rope = Rope::new();
-        view_box.buffer.cursor = 0;
-        view_box.buffer.lines_for_updating = Vec::new();
-        view_box.buffer.has_changed = true;
+    if let Some(_path) = &view.path() {
+        view.buffer.rope = Rope::new();
+        view.buffer.cursor = 0;
+        view.buffer.lines_for_updating = Vec::new();
+        view.buffer.has_changed = true;
     }
 
-    view_box.set_path(Some(path_buf));
+    view.set_path(Some(path_buf));
 }

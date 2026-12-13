@@ -7,6 +7,7 @@ use crate::{
         Command as Cmd, append, cut, first_row, indent, insert, insert_new_line,
         insert_new_line_above, last_row, paste, replace, set_curr_register, undo, unindent,
     },
+    display::{Display, cleanup, terminal_setup},
     global_state::GlobalState,
     logging::{setup_logging_and_data, write_data},
     motion::Motion,
@@ -16,12 +17,7 @@ use crate::{
     text_object::{
         TextObject, curly_braces, grav, parentheses, quotations, single_quotations, square_braces,
     },
-    view::{View, cleanup, terminal_setup},
-    view_command::{
-        ViewCommand, center_viewbox_on_cursor, delete_curr_view_box, move_down_one_view_box,
-        move_left_one_view_box, move_right_one_view_box, move_up_one_view_box,
-        split_curr_view_box_horizontal, split_curr_view_box_vertical,
-    },
+    view_command::{ViewCommand, center_viewbox_on_cursor},
 };
 use anyhow::{Result, bail};
 use crossterm::terminal::size;
@@ -39,17 +35,7 @@ pub fn start_program() -> Result<()> {
 
     let data = setup_logging_and_data()?;
 
-    let view_commands: &[ViewCommand] = &[
-        ViewCommand::new("zz", center_viewbox_on_cursor),
-        // View Box related
-        ViewCommand::new("zd", move_down_one_view_box),
-        ViewCommand::new("zu", move_up_one_view_box),
-        ViewCommand::new("zl", move_left_one_view_box),
-        ViewCommand::new("zr", move_right_one_view_box),
-        ViewCommand::new("zx", delete_curr_view_box),
-        ViewCommand::new("zv", split_curr_view_box_vertical),
-        ViewCommand::new("zh", split_curr_view_box_horizontal),
-    ];
+    let view_commands: &[ViewCommand] = &[ViewCommand::new("zz", center_viewbox_on_cursor)];
 
     let commands: &[Cmd] = &[
         // Insert
@@ -83,18 +69,18 @@ pub fn start_program() -> Result<()> {
         Motion::inclusive('j', Buffer::next_row),
         Motion::inclusive('k', Buffer::prev_row),
         Motion::inclusive('l', Buffer::next_char),
-        // Word operators
+        // Word motions
         Motion::exclusive('w', Buffer::word),
         Motion::exclusive('b', Buffer::back),
         Motion::inclusive('e', Buffer::end_of_word),
-        // Line operators
+        // Line motions
         Motion::inclusive('$', Buffer::end_of_line),
         Motion::inclusive('_', Buffer::beginning_of_line),
-        // Finding operators
+        // Finding motions
         Motion::inclusive('f', Buffer::find),
         Motion::inclusive('F', Buffer::find_back),
         Motion::inclusive('c', Buffer::find_until),
-        // Paragraph operators
+        // Paragraph motions
         Motion::inclusive('%', Buffer::next_corresponding_bracket),
         Motion::inclusive('}', Buffer::next_empty_line),
         Motion::inclusive('{', Buffer::prev_empty_line),
@@ -123,20 +109,20 @@ pub fn start_program() -> Result<()> {
     let all_normal_chars =
         enumerate_normal_chars(commands, operators, motions, text_objects, view_commands);
 
-    let mut view: View = View::new(cols, rows);
+    let mut display: Display = Display::new(cols, rows);
     let global_state = GlobalState::new();
 
     if !data.has_opened && path.is_none() {
-        view.get_view_box().write_welcome_screen();
+        display.get_view().write_welcome_screen();
         write_data(&"has_opened", &"true");
     }
 
-    view.set_path(path);
-    view.load_file()?;
+    display.set_path(path);
+    display.load_file()?;
 
-    let _ = view.get_view_box().parse();
+    let _ = display.get_view().parse();
 
-    view.flush(&global_state, false)?;
+    display.flush(&global_state, false)?;
 
     program_loop(
         commands,
@@ -146,7 +132,7 @@ pub fn start_program() -> Result<()> {
         view_commands,
         &all_normal_chars,
         global_state,
-        view,
+        display,
     )?;
 
     cleanup()

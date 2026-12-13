@@ -1,7 +1,7 @@
 use crate::{
-    action::match_action, commands::Command as Cmd, count::update_count, global_state::GlobalState,
-    meta_command::match_meta_command, mode::Mode, motion::Motion, operator::Operator,
-    text_object::TextObject, undo::Action, view::View, view_command::ViewCommand,
+    action::match_action, commands::Command as Cmd, count::update_count, display::Display,
+    global_state::GlobalState, meta_command::match_meta_command, mode::Mode, motion::Motion,
+    operator::Operator, text_object::TextObject, undo::Action, view_command::ViewCommand,
 };
 use anyhow::Result;
 use crossterm::event::{Event, KeyCode, read};
@@ -23,18 +23,26 @@ pub fn program_loop<'a>(
     all_normal_chars: &[char],
 
     mut global_state: GlobalState<'a>,
-    mut view: View,
+    mut display: Display,
 ) -> Result<()> {
     let mut last_count = 1;
     let mut last_chained: Vec<char> = vec![];
 
     'main: loop {
-        let buffer = view.get_buffer_mut();
+        let buffer = display.get_buffer_mut();
         buffer.update_list_reset();
 
-        let Event::Key(event) = read()? else { continue };
+        let event = read()?;
 
-        match (event.code, global_state.mode.clone()) {
+        if let Event::Resize(new_cols, new_rows) = event {
+            display.set_dimensions(new_cols, new_rows);
+
+            continue;
+        }
+
+        let Event::Key(key) = read()? else { continue };
+
+        match (key.code, global_state.mode.clone()) {
             (KeyCode::Char(c), Mode::Normal) if c.is_numeric() => {
                 update_count(c, &mut global_state.count);
             }
@@ -57,7 +65,7 @@ pub fn program_loop<'a>(
                 &mut global_state,
                 &mut last_chained,
                 &mut last_count,
-                &mut view,
+                &mut display,
                 commands,
                 operators,
                 motions,
@@ -74,7 +82,7 @@ pub fn program_loop<'a>(
                     &mut global_state,
                     &mut last_chained,
                     &mut last_count,
-                    &mut view,
+                    &mut display,
                     commands,
                     operators,
                     motions,
@@ -119,7 +127,7 @@ pub fn program_loop<'a>(
             }
 
             (KeyCode::Enter, Mode::Meta) => {
-                if match_meta_command(&mut global_state, &mut view)? {
+                if match_meta_command(&mut global_state, &mut display)? {
                     break 'main;
                 }
             }
@@ -157,10 +165,10 @@ pub fn program_loop<'a>(
             _ => continue,
         }
 
-        let _ = view.get_view_box().parse();
+        let _ = display.get_view().parse();
 
-        let adjusted = view.adjust();
-        view.flush(&global_state, adjusted)?;
+        let adjusted = display.adjust();
+        display.flush(&global_state, adjusted)?;
     }
 
     Ok(())

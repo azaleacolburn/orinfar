@@ -3,11 +3,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{DEBUG, log, view::View};
+use crate::{display::Display, log};
 use anyhow::Result;
 use ropey::Rope;
 
-impl View {
+impl Display {
     pub fn load_file(&mut self) -> Result<()> {
         let Some(path) = self.get_path().cloned() else {
             return Ok(());
@@ -43,26 +43,28 @@ impl View {
     }
 
     pub fn adjust(&mut self) -> bool {
-        let view_box = self.get_view_box();
-        view_box.adjust()
+        let dimensions = self.dimensions.clone();
+        let view = self.get_view();
+
+        view.adjust(dimensions)
     }
 
     pub fn set_path(&mut self, path: Option<PathBuf>) {
-        let view_box = &mut self.boxes[self.cursor];
+        let view = &mut self.views[self.view_cursor];
 
-        view_box.set_path(path);
+        view.set_path(path);
     }
 
     pub fn get_path(&self) -> Option<&PathBuf> {
-        let view_box = &self.boxes[self.cursor];
+        let view = &self.views[self.view_cursor];
 
-        view_box.path()
+        view.path()
     }
 
     pub fn get_git_hash(&self) -> Option<&str> {
-        let view_box = &self.boxes[self.cursor];
+        let view = &self.views[self.view_cursor];
 
-        view_box.git_hash.as_deref()
+        view.git_hash.as_deref()
     }
 }
 

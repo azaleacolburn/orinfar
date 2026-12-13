@@ -1,8 +1,8 @@
-use crate::{utility::traverse_tree, view_box::ViewBox};
+use crate::{utility::traverse_tree, view::View};
 use crossterm::style::Color;
 use tree_sitter::{Node, Point, Tree, TreeCursor};
 
-impl ViewBox {
+impl View {
     pub fn parse(&mut self) -> Option<&Tree> {
         if self.buffer.has_changed {
             let source: Vec<u8> = self.buffer.rope.bytes().collect();

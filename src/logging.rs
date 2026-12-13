@@ -83,18 +83,22 @@ pub fn write_data(key: &impl ToString, value: &impl ToString) {
 
 #[macro_export]
 macro_rules! log {
-    ($($arg:tt)*) => {
+    ($($arg:tt)*) => {{
+        use crate::DEBUG;
+
         if *DEBUG.get().unwrap() {
             $crate::logging::log(&format!($($arg)*))
         }
-    };
+    }};
 }
 
 #[macro_export]
 macro_rules! logn {
-    ($($arg:tt)*) => {
+    ($($arg:tt)*) => {{
+        use crate::DEBUG;
+
         if *DEBUG.get().unwrap() {
             $crate::logging::log_no_newline(&format!($($arg)*))
         }
-    };
+    }};
 }

@@ -12,7 +12,9 @@ mod c;
 mod cli;
 mod commands;
 mod count;
+mod display;
 mod file_io;
+mod floating;
 mod global_state;
 mod highlight;
 #[macro_use]
@@ -32,7 +34,6 @@ mod text_object;
 mod tutorial;
 mod undo;
 mod view;
-mod view_box;
 mod view_command;
 
 pub static DEBUG: OnceLock<bool> = OnceLock::new();
