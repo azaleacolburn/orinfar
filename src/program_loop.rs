@@ -36,6 +36,7 @@ pub fn program_loop<'a>(
 
         if let Event::Resize(new_cols, new_rows) = event {
             display.set_dimensions(new_cols, new_rows);
+            display.flush(&global_state, false)?;
 
             continue;
         }

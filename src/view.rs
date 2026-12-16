@@ -7,13 +7,13 @@ use crate::{
 };
 use anyhow::Result;
 use crossterm::{
-    cursor::{Hide, MoveDown, MoveTo, MoveToColumn},
+    cursor::{Hide, MoveDown, MoveTo, MoveToColumn, Show},
     queue,
     style::{Color, Print, SetBackgroundColor, SetForegroundColor},
 };
 use ropey::RopeSlice;
 use std::{
-    io::{StdoutLock, stdout},
+    io::{StdoutLock, Write, stdout},
     path::PathBuf,
 };
 use tree_sitter::{Parser, Tree};
@@ -109,7 +109,7 @@ impl View {
         queue!(stdout, Hide, MoveTo(0, 0))?;
         let mut padding_buffer = String::with_capacity(left_padding);
 
-        let clear_str: String = (0..=width).map(|_| ' ').collect();
+        let clear_str: String = (0..=(width - 1)).map(|_| ' ').collect();
 
         // NOTE
         // Taking the length to avoid having to clone all of lines
@@ -153,6 +153,8 @@ impl View {
                     .expect("Crossterm clearing trailing lines failed");
             });
         }
+
+        queue!(stdout, Show)?;
 
         Ok(())
     }
@@ -290,8 +292,7 @@ impl View {
 
             let line_len = Self::calculate_total_line_len(line);
             if line_len == 0 {
-                queue!(stdout, MoveToColumn(0), MoveDown(1))
-                    .expect("Crossterm padding buffer print failed");
+                queue!(stdout, MoveDown(1)).expect("Crossterm padding buffer print failed");
                 return;
             }
 
@@ -301,7 +302,6 @@ impl View {
                 stdout,
                 SetForegroundColor(Color::Grey),
                 Print(&line),
-                MoveToColumn(0),
                 MoveDown(1)
             )
             .expect("Crossterm print line command failed");
@@ -309,7 +309,7 @@ impl View {
     }
 
     fn clear_line(clear_str: &str, stdout: &mut StdoutLock) {
-        queue!(stdout, Print(&clear_str)).unwrap();
+        queue!(stdout, MoveToColumn(0), Print(&clear_str), MoveToColumn(0)).unwrap();
     }
 
     fn print_padding(
@@ -330,7 +330,6 @@ impl View {
         queue!(
             stdout,
             SetForegroundColor(Color::Grey),
-            MoveToColumn(0),
             Print(padding_buffer.clone()),
         )
         .expect("Crossterm padding buffer print failed");
